@@ -7,7 +7,44 @@ function checkpoint(){history.push(JSON.stringify(db));if(history.length>30)hist
 function save(revise=true){if(revise)state.revision++;db.years[state.year]=state;try{localStorage.setItem(KEY,JSON.stringify(db));$('#saved').textContent='✓ 이 브라우저에 저장됨'}catch{toast('저장 공간이 부족합니다. 백업 파일을 저장하세요.')}render()}
 function bounds(){return [state.year+'-03-01',date(new Date(state.year+1,2,0,12))]}
 function days(){let [a,b]=bounds(),out=[];for(let s=a;s<=b;s=shift(s,1))out.push(s);return out}
-function applicable(e,g){return g==='all'?e.grade==='all':e.grade==='all'||e.grade===g}
+const gradeNumbers = ['1','2','3','4','5','6'];
+const eventGradeChoices = [...document.querySelectorAll('#eventGrade input')];
+const allGradesChoice = eventGradeChoices[0];
+const individualGradeChoices = eventGradeChoices.slice(1);
+
+function setEventGrades(grade) {
+  $('#eventGradeError').textContent = '';
+  const selected = Array.isArray(grade) ? grade : [grade];
+  for (const choice of eventGradeChoices) choice.checked = selected.includes(choice.value);
+}
+$('#eventGrade').onchange = event => {
+  $('#eventGradeError').textContent = '';
+  if (event.target === allGradesChoice) {
+    if (allGradesChoice.checked) individualGradeChoices.forEach(choice => { choice.checked = false; });
+  } else {
+    allGradesChoice.checked = false;
+  }
+};
+function selectedEventGrades() {
+  if (allGradesChoice.checked) return 'all';
+  const grades = individualGradeChoices.filter(choice => choice.checked).map(choice => choice.value);
+  if (grades.length === gradeNumbers.length) return 'all';
+  return grades.length === 1 ? grades[0] : grades;
+}
+function validEventGrade(grade) {
+  return grade === 'all' || gradeNumbers.includes(grade) ||
+    Array.isArray(grade) && grade.length > 0 && new Set(grade).size === grade.length &&
+    grade.every(value => gradeNumbers.includes(value));
+}
+function gradeLabel(grade) {
+  if (grade === 'all') return '전체';
+  return esc((Array.isArray(grade) ? grade.join('·') : grade) + '학년');
+}
+function applicable(e,g) {
+  return e.grade === 'all' || (Array.isArray(e.grade)
+    ? g === 'all' ? gradeNumbers.every(grade => e.grade.includes(grade)) : e.grade.includes(g)
+    : e.grade === g);
+}
 const CLOUD = 'https://nnnocqwdkgeqybfjrigo.supabase.co';
 const PUBLIC_KEY = 'sb_publishable_f6B43Lp2zrOgzHwWJ4IjOg_ZaHmAfHf';
 const shared = new Map();
@@ -131,9 +168,9 @@ function eventsOn(s,g){return allEvents().filter(e=>e.start<=s&&e.end>=s&&applic
 function teaching(s,g){let ev=eventsOn(s,g);if(ev.some(e=>['off','break','holiday'].includes(e.type)))return false;let w=parse(s).getDay();return (w>0&&w<6)||ev.some(e=>e.type==='school')}
 function summary(g){let all=days(),open=all.filter(s=>teaching(s,g)),week=Array(7).fill(0);open.forEach(s=>week[parse(s).getDay()]++);return {all,open,week,first:open.filter(s=>s<state.semester).length,second:open.filter(s=>s>=state.semester).length}}
 function render(){updateCloudControls();let g=$('#grade').value||'all',s=summary(g);$('#stats').innerHTML=[['연간 수업일수',s.open.length+'일'],['1학기 / 2학기',s.first+' / '+s.second+'일'],['휴업일수',s.all.length-s.open.length+'일'],['등록된 일정',eventsForYear().length+'건']].map(([a,b])=>`<div class="stat"><small>${a}</small><b>${b}</b></div>`).join('');$('#school').value=state.school;$('#semester').value=state.semester;renderCalendar();$('#weekStats').innerHTML=['일','월','화','수','목','금','토'].map((v,i)=>`<div style="display:flex;justify-content:space-between;padding:5px"><span>${v}요일</span><b>${s.week[i]}일</b></div>`).join('');renderHours();renderPlan()}
-function calendarHTML(y,m,mini=false){let first=new Date(y,m,1,12),start=new Date(y,m,1-first.getDay(),12),count=Math.ceil((first.getDay()+new Date(y,m+1,0).getDate())/7)*7,g=$('#grade').value;let html='<div class="grid">'+['일','월','화','수','목','금','토'].map(x=>`<div class="weekday">${x}</div>`).join('');for(let i=0;i<count;i++){let d=new Date(start);d.setDate(start.getDate()+i);let s=date(d),inside=d.getMonth()===m,ev=allEvents().filter(e=>e.start<=s&&e.end>=s&&(g==='all'||applicable(e,g)));html+=`<div class="day ${inside?'':'out'} ${[0,6].includes(d.getDay())?'weekend':''} ${teaching(s,g)?'':'closed'} ${ev.some(e=>e.type==='holiday')?'public-holiday':''}" data-date="${s}" title="${esc(ev.map(e=>e.name).join(' · '))}"><span class="number">${d.getDate()}</span>${ev.map(e=>`<span class="chip ${e.type}" data-id="${esc(e.id)}" draggable="${editable()&&e.type!=='holiday'&&!e.official}" title="${esc(e.name)}">${e.type==='holiday'?'🔒 ':''}${esc(e.name)}${e.grade==='all'?'':' · '+e.grade+'학년'}</span>`).join('')}</div>`}return html+'</div>'}
-function renderCalendar(){selection=null;selectionGesture=null;let y=Math.floor(month/12),m=month%12;$('#monthTitle').textContent=annual?state.year+'학년도':`${y}년 ${m+1}월`;$('#view').textContent=annual?'월별 보기':'학년도 전체 보기';$('#calendarGrid').innerHTML=annual?'<div class="annual">'+Array.from({length:12},(_,i)=>{let n=state.year*12+2+i;return `<div class="mini" data-month="${n}"><h3>${Math.floor(n/12)}년 ${n%12+1}월</h3>${calendarHTML(Math.floor(n/12),n%12,true)}</div>`}).join('')+'</div>':calendarHTML(y,m);let ev=allEvents().filter(e=>annual||(e.start<=date(new Date(y,m+1,0,12))&&e.end>=date(new Date(y,m,1,12)))).filter(e=>$('#grade').value==='all'||applicable(e,$('#grade').value)).sort((a,b)=>a.start.localeCompare(b.start));$('#eventList').innerHTML=ev.length?ev.map(e=>`<div class="listitem" data-id="${esc(e.id)}">${e.official||!editable()?'':'<button type="button" class="event-delete" data-delete>삭제</button>'}<b>${e.official?'🔒 ':''}${esc(e.name)}</b><small>${e.start.slice(5)}${e.start===e.end?'':' ~ '+e.end.slice(5)} · ${e.grade==='all'?'전체':e.grade+'학년'}</small></div>`).join(''):'<p class="muted">등록된 일정이 없습니다.</p>'}
-function edit(id,start,end){if(!editable())return;if(allEvents().some(e=>e.id===id&&e.official)){toast('자동 반영된 공휴일입니다. 날짜 변경·삭제는 잠겨 있습니다.');return}editing=id;let e=eventsForYear().find(e=>e.id===id);$('#editorTitle').textContent=e?'일정 수정':'일정 등록';$('#name').value=e?.name||'';$('#type').value=e?.type||'event';$('#start').value=e?.start||start;$('#end').value=e?.end||end||start;$('#eventGrade').value=e?.grade||$('#grade').value;$('#delete').classList.toggle('hidden',!e);$('#editor').showModal()}
+function calendarHTML(y,m,mini=false){let first=new Date(y,m,1,12),start=new Date(y,m,1-first.getDay(),12),count=Math.ceil((first.getDay()+new Date(y,m+1,0).getDate())/7)*7,g=$('#grade').value;let html='<div class="grid">'+['일','월','화','수','목','금','토'].map(x=>`<div class="weekday">${x}</div>`).join('');for(let i=0;i<count;i++){let d=new Date(start);d.setDate(start.getDate()+i);let s=date(d),inside=d.getMonth()===m,ev=allEvents().filter(e=>e.start<=s&&e.end>=s&&(g==='all'||applicable(e,g)));html+=`<div class="day ${inside?'':'out'} ${[0,6].includes(d.getDay())?'weekend':''} ${teaching(s,g)?'':'closed'} ${ev.some(e=>e.type==='holiday')?'public-holiday':''}" data-date="${s}" title="${esc(ev.map(e=>e.name).join(' · '))}"><span class="number">${d.getDate()}</span>${ev.map(e=>`<span class="chip ${e.type}" data-id="${esc(e.id)}" draggable="${editable()&&e.type!=='holiday'&&!e.official}" title="${esc(e.name)}">${e.type==='holiday'?'🔒 ':''}${esc(e.name)}${e.grade==='all'?'':' · '+gradeLabel(e.grade)}</span>`).join('')}</div>`}return html+'</div>'}
+function renderCalendar(){selection=null;selectionGesture=null;let y=Math.floor(month/12),m=month%12;$('#monthTitle').textContent=annual?state.year+'학년도':`${y}년 ${m+1}월`;$('#view').textContent=annual?'월별 보기':'학년도 전체 보기';$('#calendarGrid').innerHTML=annual?'<div class="annual">'+Array.from({length:12},(_,i)=>{let n=state.year*12+2+i;return `<div class="mini" data-month="${n}"><h3>${Math.floor(n/12)}년 ${n%12+1}월</h3>${calendarHTML(Math.floor(n/12),n%12,true)}</div>`}).join('')+'</div>':calendarHTML(y,m);let ev=allEvents().filter(e=>annual||(e.start<=date(new Date(y,m+1,0,12))&&e.end>=date(new Date(y,m,1,12)))).filter(e=>$('#grade').value==='all'||applicable(e,$('#grade').value)).sort((a,b)=>a.start.localeCompare(b.start));$('#eventList').innerHTML=ev.length?ev.map(e=>`<div class="listitem" data-id="${esc(e.id)}">${e.official||!editable()?'':'<button type="button" class="event-delete" data-delete>삭제</button>'}<b>${e.official?'🔒 ':''}${esc(e.name)}</b><small>${e.start.slice(5)}${e.start===e.end?'':' ~ '+e.end.slice(5)} · ${gradeLabel(e.grade)}</small></div>`).join(''):'<p class="muted">등록된 일정이 없습니다.</p>'}
+function edit(id,start,end){if(!editable())return;if(allEvents().some(e=>e.id===id&&e.official)){toast('자동 반영된 공휴일입니다. 날짜 변경·삭제는 잠겨 있습니다.');return}editing=id;let e=eventsForYear().find(e=>e.id===id);$('#editorTitle').textContent=e?'일정 수정':'일정 등록';$('#name').value=e?.name||'';$('#type').value=e?.type||'event';$('#start').value=e?.start||start;$('#end').value=e?.end||end||start;setEventGrades(e?.grade||$('#grade').value);$('#delete').classList.toggle('hidden',!e);$('#editor').showModal()}
 $('#calendarGrid').addEventListener('click',e=>{if(annual){let mini=e.target.closest('.mini');if(mini){month=+mini.dataset.month;annual=false;renderCalendar()}return}let chip=e.target.closest('[data-id]');if(chip)edit(chip.dataset.id);});
 const calendarGrid = $('#calendarGrid');
 function showSelection(range) {
@@ -190,7 +227,7 @@ $('#eventList').onclick = event => {
   }
   edit(row.dataset.id);
 };
-$('#eventForm').onsubmit=e=>{e.preventDefault();if(!editable())return;let start=$('#start').value,end=$('#end').value,[a,b]=bounds();if(start>end||start<a||end>b)return toast('학년도 안의 올바른 기간을 선택하세요.');let item={id:editing||crypto.randomUUID(),name:$('#name').value.trim(),type:$('#type').value,start,end,grade:$('#eventGrade').value};if(!item.name)return;const events=eventsForYear();if(editing&&!events.some(x=>x.id===editing))return;$('#editor').close();writeSchedule(editing?events.map(x=>x.id===editing?item:x):[...events,item],'공유 일정을 저장했습니다.')};
+$('#eventForm').onsubmit=e=>{e.preventDefault();if(!editable())return;let start=$('#start').value,end=$('#end').value,[a,b]=bounds();if(start>end||start<a||end>b)return toast('학년도 안의 올바른 기간을 선택하세요.');const grade=selectedEventGrades();if(!grade.length){$('#eventGradeError').textContent='대상 학년을 하나 이상 선택하세요.';return;}let item={id:editing||crypto.randomUUID(),name:$('#name').value.trim(),type:$('#type').value,start,end,grade};if(!item.name)return;const events=eventsForYear();if(editing&&!events.some(x=>x.id===editing))return;$('#editor').close();writeSchedule(editing?events.map(x=>x.id===editing?item:x):[...events,item],'공유 일정을 저장했습니다.')};
 async function deleteEvent(id) {
   const events = eventsForYear();
   if (!editable() || !events.some(item => item.id === id)) return;
@@ -213,12 +250,12 @@ $('#add').onclick = () => {
   edit(null, `${Math.floor(month / 12)}-${pad(month % 12 + 1)}-01`);
 };
 $('#prev').onclick=()=>{month=Math.max(state.year*12+2,month-1);renderCalendar()};$('#next').onclick=()=>{month=Math.min(state.year*12+13,month+1);renderCalendar()};$('#view').onclick=()=>{annual=!annual;renderCalendar()};$('#grade').onchange=render;
-for(let y=2025;y<=2035;y++)$('#year').add(new Option(y+'학년도',y));$('#year').value=state.year;['grade','eventGrade','hourGrade','planGrade'].forEach(id=>{for(let g=1;g<=6;g++)$('#'+id).add(new Option(g+'학년',String(g)))});
+for(let y=2025;y<=2035;y++)$('#year').add(new Option(y+'학년도',y));$('#year').value=state.year;['grade','hourGrade','planGrade'].forEach(id=>{for(let g=1;g<=6;g++)$('#'+id).add(new Option(g+'학년',String(g)))});
 $('#year').onchange=()=>{checkpoint();db.current=+$('#year').value;state=db.years[db.current]||defaults(db.current);month=state.year*12+2;save(false);readSchedule()};$('#school').onchange=()=>{if(!token){$('#school').value=state.school;return;}checkpoint();state.school=$('#school').value;save(false)};$('#semester').onchange=()=>{if(!token){$('#semester').value=state.semester;return;}let v=$('#semester').value,[a,b]=bounds();if(v<a||v>b){$('#semester').value=state.semester;return toast('학년도 안의 날짜를 선택하세요.')}checkpoint();state.semester=v;save()};
 $('#undo').onclick=()=>{if(!token)return;if(!history.length)return toast('취소할 변경이 없습니다.');db=JSON.parse(history.pop());state=db.years[db.current];$('#year').value=state.year;month=Math.min(Math.max(month,state.year*12+2),state.year*12+13);save(false);readSchedule();toast('이전 상태로 복구했습니다.')};
 function download(name,text,type){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
 $('#backup').onclick=()=>download('교육과정-백업-'+date(new Date())+'.json',JSON.stringify(db,null,2),'application/json');$('#restore').onclick=()=>$('#file').click();
-function validateDb(x){if(!x||!x.years||!x.years[x.current])throw Error();for(let [y,s]of Object.entries(x.years)){if(!Number.isInteger(+y)||+y<2025||+y>2035||s.year!==+y||!Array.isArray(s.events)||typeof s.school!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(s.semester)||!s.hours||!s.plans)throw Error();let a=y+'-03-01',b=date(new Date(+y+1,2,0,12));if(s.semester<a||s.semester>b)throw Error();for(let e of s.events){if(typeof e.id!=='string'||typeof e.name!=='string'||!['event','trip','off','break','holiday','school'].includes(e.type)||!['all','1','2','3','4','5','6'].includes(e.grade)||![e.start,e.end].every(v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&date(parse(v))===v)||e.start<a||e.end>b||e.start>e.end)throw Error()}for(let rows of Object.values(s.hours)){if(!Array.isArray(rows)||rows.some(r=>typeof r.name!=='string'||!Number.isFinite(r.target)||r.target<0||!Array.isArray(r.week)||r.week.length!==7||r.week.some(v=>!Number.isInteger(v)||v<0||v>10)))throw Error()}for(let p of Object.values(s.plans)){if(!Array.isArray(p.rows)||p.rows.some(r=>typeof r.date!=='string'||typeof r.subject!=='string'||typeof r.unit!=='string'||typeof r.lesson!=='number'))throw Error()}}return x}
+function validateDb(x){if(!x||!x.years||!x.years[x.current])throw Error();for(let [y,s]of Object.entries(x.years)){if(!Number.isInteger(+y)||+y<2025||+y>2035||s.year!==+y||!Array.isArray(s.events)||typeof s.school!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(s.semester)||!s.hours||!s.plans)throw Error();let a=y+'-03-01',b=date(new Date(+y+1,2,0,12));if(s.semester<a||s.semester>b)throw Error();for(let e of s.events){if(typeof e.id!=='string'||typeof e.name!=='string'||!['event','trip','off','break','holiday','school'].includes(e.type)||!validEventGrade(e.grade)||![e.start,e.end].every(v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&date(parse(v))===v)||e.start<a||e.end>b||e.start>e.end)throw Error()}for(let rows of Object.values(s.hours)){if(!Array.isArray(rows)||rows.some(r=>typeof r.name!=='string'||!Number.isFinite(r.target)||r.target<0||!Array.isArray(r.week)||r.week.length!==7||r.week.some(v=>!Number.isInteger(v)||v<0||v>10)))throw Error()}for(let p of Object.values(s.plans)){if(!Array.isArray(p.rows)||p.rows.some(r=>typeof r.date!=='string'||typeof r.subject!=='string'||typeof r.unit!=='string'||typeof r.lesson!=='number'))throw Error()}}return x}
 $('#file').onchange=async()=>{try{let x=validateDb(JSON.parse(await $('#file').files[0].text()));checkpoint();db=x;state=db.years[db.current];$('#year').value=state.year;month=state.year*12+2;save(false);readSchedule();toast('백업을 불러왔습니다.')}catch{toast('올바른 교육과정 백업 파일이 아닙니다.')}$('#file').value=''};
 function rows(g){return state.hours[g]||(state.hours[g]=subjects.map(name=>({name,target:0,week:Array(7).fill(0)})))}
 function renderHours(){let g=$('#hourGrade').value||'1',s=summary(g);$('#hoursTable').innerHTML='<tr><th>교과</th><th>목표 시수</th>'+['월','화','수','목','금','토','일'].map(x=>'<th>'+x+'</th>').join('')+'<th>편성 시수</th><th>차이</th></tr>'+rows(g).map((r,i)=>{let total=r.week.reduce((v,n,d)=>v+n*s.week[d],0);return `<tr data-row="${i}"><td><input data-field="name" value="${esc(r.name)}" style="width:150px"></td><td><input type="number" min="0" max="3000" data-field="target" value="${r.target}"></td>${[1,2,3,4,5,6,0].map(d=>`<td><input type="number" min="0" max="10" step="1" data-day="${d}" value="${r.week[d]}"></td>`).join('')}<td><b>${total}</b></td><td style="color:${total<r.target?'#b35645':'#287657'}">${total-r.target}</td></tr>`}).join('')}
