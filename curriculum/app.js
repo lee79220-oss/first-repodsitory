@@ -291,6 +291,7 @@ const gradeKey = (year, grade) => year + '-' + grade;
 const allocation = (year, grade, term) => db.allocations?.[gradeKey(year, grade)]?.[term] ?? {};
 const subjectNames = (group, grade) => group[0] === '과학/실과' && grade < 5 ? ['과학'] : group[1];
 function activity(year, grade) {
+  if (year < 2026 || grade < 3) return {name:'', group:''};
   const example = year === 2026 ? exampleActivities[grade] : null;
   return db.activities?.[gradeKey(year, grade)] ?? {name: example?.[0] ?? '', group: example?.[1] ?? ''};
 }
@@ -301,6 +302,13 @@ function hourInput(value, label, attrs) {
   return '<input type="number" min="0" max="3000" step="1" aria-label="' + esc(label) + '" value="' +
     (value ?? '') + '" ' + attrs + '>';
 }
+const activityYearSelect = $('#activityYear');
+for (let year = 2026; year <= 2036; year++) {
+  activityYearSelect.add(new Option(year+'학년도', String(year)));
+}
+activityYearSelect.value = String(Math.max(2026, state.year));
+activityYearSelect.onchange = renderHours;
+
 function renderHours() {
   const focusGrade = Number($('#cohortGrade').value);
   const band = focusGrade - (focusGrade + 1) % 2;
@@ -327,12 +335,16 @@ function renderHours() {
         'data-reference="'+esc(label)+'" data-band="'+group+'"')+'</td>';
     }).join('')+'</tr>').join('')+
     totalRow('교과 소계',false)+totalRow('학년군별 총 수업 시간 수',true)+'</tbody>';
-  $('#activitiesTable').innerHTML = '<thead><tr><th>학년</th><th>학교자율시간 활동명</th><th>교과군</th></tr></thead><tbody>'+
+  const activityYear = Number(activityYearSelect.value);
+  $('#activitiesTable').innerHTML = '<thead><tr><th>학년</th><th>학교자율시간 활동명</th><th>교과군</th><th>1학기 시수</th><th>2학기 시수</th></tr></thead><tbody>'+
     [3,4,5,6].map(grade => {
-      const entry = activity(state.year, grade);
+      const entry = activity(activityYear, grade);
       return '<tr><th scope="row">'+grade+'학년</th><td class="hours-entry"><input aria-label="'+grade+'학년 활동명" maxlength="60" data-activity="name" data-grade="'+grade+'" value="'+esc(entry.name)+'"></td>'+
         '<td class="hours-entry"><select aria-label="'+grade+'학년 교과군" data-activity="group" data-grade="'+grade+'"><option value="">교과군 선택</option>'+
-        subjectGroups.map(([label])=>'<option'+(entry.group===label?' selected':'')+'>'+esc(label)+'</option>').join('')+'</select></td></tr>';
+        subjectGroups.map(([label])=>'<option'+(entry.group===label?' selected':'')+'>'+esc(label)+'</option>').join('')+'</select></td>' + [1,2].map(term =>
+          '<td class="hours-entry">'+hourInput(allocation(activityYear,grade,term)['자율시간'], grade+'학년 '+term+'학기 학교자율시간',
+            'data-hours="자율시간" data-year="'+activityYear+'" data-grade="'+grade+'" data-term="'+term+'"'+(entry.group ? '' : ' disabled'))+'</td>'
+        ).join('')+'</tr>';
     }).join('')+'</tbody>';
   $('#allocationTitle').textContent = band+'~'+(band+1)+'학년군 시간 배당';
   const groups = bandGroups.map(group => ({
@@ -389,20 +401,26 @@ $('#baselineTable').onchange = ({target}) => {
 };
 $('#activitiesTable').onchange = ({target}) => {
   const {activity: field, grade} = target.dataset;
+  if (target.dataset.hours) return saveAllocatedHours(target);
   if (!field) return;
+  const year = Number(activityYearSelect.value);
   checkpoint();
-  (db.activities ??= {})[gradeKey(state.year,grade)] = {...activity(state.year,grade), [field]:target.value.trim()};
-  save();
+  (db.activities ??= {})[gradeKey(year,grade)] = {...activity(year,grade), [field]:target.value.trim()};
+  saveHoursForYear(year);
 };
-$('#hoursTable').onchange = ({target}) => {
+$('#hoursTable').onchange = ({target}) => saveAllocatedHours(target);
+function saveAllocatedHours(target) {
   const {hours,year,grade,term} = target.dataset;
   if (!hours || !target.validity.valid) return renderHours();
   checkpoint();
   const gradeHours = (db.allocations ??= {})[gradeKey(year,grade)] ??= {};
   (gradeHours[term] ??= {})[hours] = Number(target.value);
-  if (+year !== state.year && db.years[year]) db.years[year].revision++;
-  save(+year === state.year);
-};
+  saveHoursForYear(Number(year));
+}
+function saveHoursForYear(year) {
+  if (year !== state.year && db.years[year]) db.years[year].revision++;
+  save(year === state.year);
+}
 
 function draftRows(grade) {
   const dates = summary(String(grade)).open;
