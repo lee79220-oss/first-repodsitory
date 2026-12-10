@@ -266,6 +266,20 @@ const subjectGroups = [
   ['예술(음악/미술)', ['음악','미술'], 272, 272],
   ['영어', ['영어'], 136, 204]
 ];
+const primaryGroups = [
+  ['국어', ['국어'], 482], ['수학', ['수학'], 256],
+  ['바른 생활', ['바른 생활'], 144], ['슬기로운 생활', ['슬기로운 생활'], 224],
+  ['즐거운 생활', ['즐거운 생활'], 400]
+];
+const groupsForGrade = grade => grade <= 2 ? primaryGroups : subjectGroups;
+const bands = [1, 3, 5];
+const experienceLabel = '창의적 체험활동';
+function baselineDefinitions(band) {
+  return new Map([
+    ...groupsForGrade(band).map(group => [group[0], group[band === 5 ? 3 : 2]]),
+    [experienceLabel, band === 1 ? 238 : 204]
+  ]);
+}
 const experience = ['자율·자치활동','동아리활동','진로활동'];
 const exampleActivities = {
   3: ['씨름아 놀자','체육'], 4: ['고흥 탐구 생활','사회/도덕'],
@@ -289,22 +303,30 @@ function hourInput(value, label, attrs) {
 }
 function renderHours() {
   const focusGrade = Number($('#cohortGrade').value);
-  const band = focusGrade < 5 ? 3 : 5;
+  const band = focusGrade - (focusGrade + 1) % 2;
+  const bandGroups = groupsForGrade(band);
   const firstYear = state.year - (focusGrade - band);
   const members = [band, band + 1].map((grade, index) => {
     const year = firstYear + index;
     return {grade, year, activity: activity(year, grade)};
   });
-  const baselineLabels = [...subjectGroups.map(group => group[0]), '창의적 체험활동'];
-  const baseline = baselineLabels.map((label, i) => referenceHours(band, label, i === 7 ? 204 : subjectGroups[i][band === 3 ? 2 : 3]));
-  $('#baselineTable').innerHTML = '<thead><tr><th>구분</th><th>3~4학년군</th><th>5~6학년군</th></tr></thead><tbody>' +
-    baselineLabels.map((label, i) => '<tr><th scope="row">'+esc(label)+'</th>'+[3,5].map(group => {
-      const fallback = i === 7 ? 204 : subjectGroups[i][group === 3 ? 2 : 3];
-      return '<td class="hours-entry">'+hourInput(referenceHours(group,label,fallback), group+'학년군 '+label,
-        'data-reference="'+i+'" data-band="'+group+'"')+'</td>';
-    }).join('')+'</tr>').join('') +
-    ['교과 소계','학년군별 총 수업 시간 수'].map((label,i) => '<tr class="hours-total"><th>'+label+'</th>'+[3,5].map(group =>
-      '<td>'+sumHours(baselineLabels.slice(0,i ? 8 : 7).map((name,j)=>referenceHours(group,name,j===7?204:subjectGroups[j][group===3?2:3]))).toLocaleString('ko-KR')+'</td>').join('')+'</tr>').join('')+'</tbody>';
+  const definitions = bands.map(baselineDefinitions);
+  const baseline = [...baselineDefinitions(band)].map(([label, fallback]) => referenceHours(band, label, fallback));
+  const labels = [...new Set(definitions.flatMap(definition => [...definition.keys()]))]
+    .filter(label => label !== experienceLabel).concat(experienceLabel);
+  const heading = bands.map(group => '<th>'+group+'~'+(group+1)+'학년군</th>').join('');
+  const totalRow = (label, includeExperience) => '<tr class="hours-total"><th>'+label+'</th>'+
+    bands.map((group,i) => '<td>'+sumHours([...definitions[i]]
+      .filter(([name])=>includeExperience || name!==experienceLabel)
+      .map(([name,fallback])=>referenceHours(group,name,fallback))).toLocaleString('ko-KR')+'</td>').join('')+'</tr>';
+  $('#baselineTable').innerHTML = '<thead><tr><th>구분</th>'+heading+'</tr></thead><tbody>'+
+    labels.map(label => '<tr><th scope="row">'+esc(label)+'</th>'+bands.map((group,i) => {
+      const fallback = definitions[i].get(label);
+      if (fallback === undefined) return '<td aria-label="해당 없음">–</td>';
+      return '<td class="hours-entry">'+hourInput(referenceHours(group,label,fallback), group+'~'+(group+1)+'학년군 '+label,
+        'data-reference="'+esc(label)+'" data-band="'+group+'"')+'</td>';
+    }).join('')+'</tr>').join('')+
+    totalRow('교과 소계',false)+totalRow('학년군별 총 수업 시간 수',true)+'</tbody>';
   $('#activitiesTable').innerHTML = '<thead><tr><th>학년</th><th>학교자율시간 활동명</th><th>교과군</th></tr></thead><tbody>'+
     [3,4,5,6].map(grade => {
       const entry = activity(state.year, grade);
@@ -313,7 +335,7 @@ function renderHours() {
         subjectGroups.map(([label])=>'<option'+(entry.group===label?' selected':'')+'>'+esc(label)+'</option>').join('')+'</select></td></tr>';
     }).join('')+'</tbody>';
   $('#allocationTitle').textContent = band+'~'+(band+1)+'학년군 시간 배당';
-  const groups = subjectGroups.map(group => ({
+  const groups = bandGroups.map(group => ({
     label: group[0],
     columns: [
       ...subjectNames(group,band).map(name=>({key:name,label:name})),
@@ -352,14 +374,14 @@ function renderHours() {
     '<th rowspan="2">교과 계</th><th colspan="4">창의적 체험활동</th><th rowspan="2">총계</th></tr><tr>'+
     groups.flatMap(group=>group.columns).map(col=>'<th>'+esc(col.label)+'</th>').join('')+
     experience.map(label=>'<th>'+label+'</th>').join('')+'<th>창체 계</th></tr></thead><tbody>'+termRows+
-    totalsRow('편성시수',totals,experienceTotal)+totalsRow('기준시수',baseline.slice(0,7),baseline[7])+
-    totalsRow('증감시수',totals.map((n,i)=>n-baseline[i]),experienceTotal-baseline[7],true)+'</tbody>';
+    totalsRow('편성시수',totals,experienceTotal)+totalsRow('기준시수',baseline.slice(0,-1),baseline.at(-1))+
+    totalsRow('증감시수',totals.map((n,i)=>n-baseline[i]),experienceTotal-baseline.at(-1),true)+'</tbody>';
 }
 $('#cohortGrade').onchange = renderHours;
 $('#baselineTable').onchange = ({target}) => {
   const {reference,band} = target.dataset;
   if (reference === undefined || !target.validity.valid) return renderHours();
-  const label = [...subjectGroups.map(group=>group[0]),'창의적 체험활동'][reference];
+  const label = reference;
   checkpoint();
   const yearly = (db.references ??= {})[state.year] ??= {};
   (yearly[band] ??= {})[label] = Number(target.value);
@@ -397,7 +419,7 @@ function draftRows(grade) {
     return results;
   }
   const entry = activity(state.year,grade);
-  const subjects = [...subjectGroups.flatMap(group=>subjectNames(group,grade)), ...experience];
+  const subjects = [...groupsForGrade(grade).flatMap(group=>subjectNames(group,grade)), ...experience];
   if (entry.group) subjects.push('자율시간');
   for (const term of [1,2]) {
     const termDates = dates.filter(day=>term===1 ? day<state.semester : day>=state.semester);
