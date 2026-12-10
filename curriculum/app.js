@@ -250,18 +250,181 @@ $('#add').onclick = () => {
   edit(null, `${Math.floor(month / 12)}-${pad(month % 12 + 1)}-01`);
 };
 $('#prev').onclick=()=>{month=Math.max(state.year*12+2,month-1);renderCalendar()};$('#next').onclick=()=>{month=Math.min(state.year*12+13,month+1);renderCalendar()};$('#view').onclick=()=>{annual=!annual;renderCalendar()};$('#grade').onchange=render;
-for(let y=2025;y<=2035;y++)$('#year').add(new Option(y+'학년도',y));$('#year').value=state.year;['grade','hourGrade','planGrade'].forEach(id=>{for(let g=1;g<=6;g++)$('#'+id).add(new Option(g+'학년',String(g)))});
+for(let y=2025;y<=2035;y++)$('#year').add(new Option(y+'학년도',y));$('#year').value=state.year;['grade','planGrade'].forEach(id=>{for(let g=1;g<=6;g++)$('#'+id).add(new Option(g+'학년',String(g)))});
 $('#year').onchange=()=>{checkpoint();db.current=+$('#year').value;state=db.years[db.current]||defaults(db.current);month=state.year*12+2;save(false);readSchedule()};$('#school').onchange=()=>{if(!token){$('#school').value=state.school;return;}checkpoint();state.school=$('#school').value;save(false)};$('#semester').onchange=()=>{if(!token){$('#semester').value=state.semester;return;}let v=$('#semester').value,[a,b]=bounds();if(v<a||v>b){$('#semester').value=state.semester;return toast('학년도 안의 날짜를 선택하세요.')}checkpoint();state.semester=v;save()};
 $('#undo').onclick=()=>{if(!token)return;if(!history.length)return toast('취소할 변경이 없습니다.');db=JSON.parse(history.pop());state=db.years[db.current];$('#year').value=state.year;month=Math.min(Math.max(month,state.year*12+2),state.year*12+13);save(false);readSchedule();toast('이전 상태로 복구했습니다.')};
 function download(name,text,type){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
 $('#backup').onclick=()=>download('교육과정-백업-'+date(new Date())+'.json',JSON.stringify(db,null,2),'application/json');$('#restore').onclick=()=>$('#file').click();
 function validateDb(x){if(!x||!x.years||!x.years[x.current])throw Error();for(let [y,s]of Object.entries(x.years)){if(!Number.isInteger(+y)||+y<2025||+y>2035||s.year!==+y||!Array.isArray(s.events)||typeof s.school!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(s.semester)||!s.hours||!s.plans)throw Error();let a=y+'-03-01',b=date(new Date(+y+1,2,0,12));if(s.semester<a||s.semester>b)throw Error();for(let e of s.events){if(typeof e.id!=='string'||typeof e.name!=='string'||!['event','trip','off','break','holiday','school'].includes(e.type)||!validEventGrade(e.grade)||![e.start,e.end].every(v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&date(parse(v))===v)||e.start<a||e.end>b||e.start>e.end)throw Error()}for(let rows of Object.values(s.hours)){if(!Array.isArray(rows)||rows.some(r=>typeof r.name!=='string'||!Number.isFinite(r.target)||r.target<0||!Array.isArray(r.week)||r.week.length!==7||r.week.some(v=>!Number.isInteger(v)||v<0||v>10)))throw Error()}for(let p of Object.values(s.plans)){if(!Array.isArray(p.rows)||p.rows.some(r=>typeof r.date!=='string'||typeof r.subject!=='string'||typeof r.unit!=='string'||typeof r.lesson!=='number'))throw Error()}}return x}
 $('#file').onchange=async()=>{try{let x=validateDb(JSON.parse(await $('#file').files[0].text()));checkpoint();db=x;state=db.years[db.current];$('#year').value=state.year;month=state.year*12+2;save(false);readSchedule();toast('백업을 불러왔습니다.')}catch{toast('올바른 교육과정 백업 파일이 아닙니다.')}$('#file').value=''};
-function rows(g){return state.hours[g]||(state.hours[g]=subjects.map(name=>({name,target:0,week:Array(7).fill(0)})))}
-function renderHours(){let g=$('#hourGrade').value||'1',s=summary(g);$('#hoursTable').innerHTML='<tr><th>교과</th><th>목표 시수</th>'+['월','화','수','목','금','토','일'].map(x=>'<th>'+x+'</th>').join('')+'<th>편성 시수</th><th>차이</th></tr>'+rows(g).map((r,i)=>{let total=r.week.reduce((v,n,d)=>v+n*s.week[d],0);return `<tr data-row="${i}"><td><input data-field="name" value="${esc(r.name)}" style="width:150px"></td><td><input type="number" min="0" max="3000" data-field="target" value="${r.target}"></td>${[1,2,3,4,5,6,0].map(d=>`<td><input type="number" min="0" max="10" step="1" data-day="${d}" value="${r.week[d]}"></td>`).join('')}<td><b>${total}</b></td><td style="color:${total<r.target?'#b35645':'#287657'}">${total-r.target}</td></tr>`}).join('')}
-$('#hourGrade').onchange=renderHours;$('#hoursTable').onchange=e=>{let el=e.target,i=+el.closest('[data-row]').dataset.row,r=rows($('#hourGrade').value)[i];if(el.type==='number'&&(!el.checkValidity()||!Number.isInteger(+el.value)))return renderHours();checkpoint();if(el.dataset.day!==undefined)r.week[+el.dataset.day]=+el.value;else r[el.dataset.field]=el.type==='number'?+el.value:el.value;save()};$('#subjectAdd').onclick=()=>{checkpoint();rows($('#hourGrade').value).push({name:'새 교과',target:0,week:Array(7).fill(0)});save()};
-$('#generate').onclick=()=>{let g=$('#planGrade').value,out=[],counts={};for(let d of summary(g).open){for(let r of rows(g)){for(let i=0;i<r.week[parse(d).getDay()];i++){counts[r.name]=(counts[r.name]||0)+1;out.push({date:d,subject:r.name,lesson:counts[r.name],unit:''})}}}if(!out.length)return toast('시수 배정에서 요일별 수업 시수를 먼저 입력하세요.');let old=state.plans[g];if(old?.rows.some(r=>r.unit)&&!confirm('기존 단원·활동 입력을 포함한 초안을 교체합니다. 백업 후 진행하세요.'))return;checkpoint();state.plans[g]={revision:state.revision,holidayVersion:HOLIDAY_VERSION,rows:out};save(false);toast(out.length+'차시의 초안을 생성했습니다.')};
-function renderPlan(){let p=state.plans[$('#planGrade').value];$('#planStatus').textContent=p?(p.revision===state.revision&&p.holidayVersion===HOLIDAY_VERSION?'현재 일정 기준':'⚠ 일정·시간표 변경됨: 초안 재검토 필요'):'';$('#planTable').innerHTML='<tr><th>날짜</th><th>교과</th><th>차시</th><th>단원 / 활동</th></tr>'+(p?p.rows.map((r,i)=>`<tr><td><input type="date" data-index="${i}" data-field="date" value="${esc(r.date)}" style="width:145px"></td><td>${esc(r.subject)}</td><td>${r.lesson}</td><td><input data-index="${i}" data-field="unit" value="${esc(r.unit)}" placeholder="단원·활동 입력" style="width:100%;min-width:220px"></td></tr>`).join(''):'<tr><td colspan="4">요일별 시수를 입력한 뒤 초안을 생성하세요.</td></tr>')}
+const subjectGroups = [
+  ['국어', ['국어'], 408, 408],
+  ['사회/도덕', ['사회','도덕'], 272, 272],
+  ['수학', ['수학'], 272, 272],
+  ['과학/실과', ['과학','실과'], 204, 340],
+  ['체육', ['체육'], 204, 204],
+  ['예술(음악/미술)', ['음악','미술'], 272, 272],
+  ['영어', ['영어'], 136, 204]
+];
+const experience = ['자율·자치활동','동아리활동','진로활동'];
+const exampleActivities = {
+  3: ['씨름아 놀자','체육'], 4: ['고흥 탐구 생활','사회/도덕'],
+  5: ['바닷가 지킴이','과학/실과'], 6: ['소록도 희망 프로젝트','사회/도덕']
+};
+const sumHours = values => values.reduce((sum, value) => sum + value, 0);
+const hoursNumber = value => Number.isInteger(value) && value >= 0 && value <= 3000 ? value : 0;
+const gradeKey = (year, grade) => year + '-' + grade;
+const allocation = (year, grade, term) => db.allocations?.[gradeKey(year, grade)]?.[term] ?? {};
+const subjectNames = (group, grade) => group[0] === '과학/실과' && grade < 5 ? ['과학'] : group[1];
+function activity(year, grade) {
+  const example = year === 2026 ? exampleActivities[grade] : null;
+  return db.activities?.[gradeKey(year, grade)] ?? {name: example?.[0] ?? '', group: example?.[1] ?? ''};
+}
+function referenceHours(band, label, fallback) {
+  return hoursNumber(db.references?.[state.year]?.[band]?.[label] ?? fallback);
+}
+function hourInput(value, label, attrs) {
+  return '<input type="number" min="0" max="3000" step="1" aria-label="' + esc(label) + '" value="' +
+    (value ?? '') + '" ' + attrs + '>';
+}
+function renderHours() {
+  const focusGrade = Number($('#cohortGrade').value);
+  const band = focusGrade < 5 ? 3 : 5;
+  const firstYear = state.year - (focusGrade - band);
+  const members = [band, band + 1].map((grade, index) => {
+    const year = firstYear + index;
+    return {grade, year, activity: activity(year, grade)};
+  });
+  const baselineLabels = [...subjectGroups.map(group => group[0]), '창의적 체험활동'];
+  const baseline = baselineLabels.map((label, i) => referenceHours(band, label, i === 7 ? 204 : subjectGroups[i][band === 3 ? 2 : 3]));
+  $('#baselineTable').innerHTML = '<thead><tr><th>구분</th><th>3~4학년군</th><th>5~6학년군</th></tr></thead><tbody>' +
+    baselineLabels.map((label, i) => '<tr><th scope="row">'+esc(label)+'</th>'+[3,5].map(group => {
+      const fallback = i === 7 ? 204 : subjectGroups[i][group === 3 ? 2 : 3];
+      return '<td class="hours-entry">'+hourInput(referenceHours(group,label,fallback), group+'학년군 '+label,
+        'data-reference="'+i+'" data-band="'+group+'"')+'</td>';
+    }).join('')+'</tr>').join('') +
+    ['교과 소계','학년군별 총 수업 시간 수'].map((label,i) => '<tr class="hours-total"><th>'+label+'</th>'+[3,5].map(group =>
+      '<td>'+sumHours(baselineLabels.slice(0,i ? 8 : 7).map((name,j)=>referenceHours(group,name,j===7?204:subjectGroups[j][group===3?2:3]))).toLocaleString('ko-KR')+'</td>').join('')+'</tr>').join('')+'</tbody>';
+  $('#activitiesTable').innerHTML = '<thead><tr><th>학년</th><th>학교자율시간 활동명</th><th>교과군</th></tr></thead><tbody>'+
+    [3,4,5,6].map(grade => {
+      const entry = activity(state.year, grade);
+      return '<tr><th scope="row">'+grade+'학년</th><td class="hours-entry"><input aria-label="'+grade+'학년 활동명" maxlength="60" data-activity="name" data-grade="'+grade+'" value="'+esc(entry.name)+'"></td>'+
+        '<td class="hours-entry"><select aria-label="'+grade+'학년 교과군" data-activity="group" data-grade="'+grade+'"><option value="">교과군 선택</option>'+
+        subjectGroups.map(([label])=>'<option'+(entry.group===label?' selected':'')+'>'+esc(label)+'</option>').join('')+'</select></td></tr>';
+    }).join('')+'</tbody>';
+  $('#allocationTitle').textContent = band+'~'+(band+1)+'학년군 시간 배당';
+  const groups = subjectGroups.map(group => ({
+    label: group[0],
+    columns: [
+      ...subjectNames(group,band).map(name=>({key:name,label:name})),
+      ...members.filter(member=>member.activity.group===group[0]).map(member=>({
+        key:'자율시간', grade:member.grade, label:member.activity.name || member.grade+'학년 학교자율시간'
+      }))
+    ]
+  }));
+  const totals = Array(groups.length).fill(0);
+  let experienceTotal = 0;
+  const termRows = members.flatMap(({grade, year}) => [1,2].map(term => {
+    const values = allocation(year,grade,term);
+    const cells = groups.flatMap((group,i) => group.columns.map(col => {
+      if (col.grade && col.grade !== grade) return '<td aria-label="해당 없음">–</td>';
+      totals[i] += hoursNumber(values[col.key]);
+      return '<td class="hours-entry">'+hourInput(values[col.key],grade+'학년 '+term+'학기 '+col.label,
+        'data-hours="'+esc(col.key)+'" data-year="'+year+'" data-grade="'+grade+'" data-term="'+term+'"')+'</td>';
+    })).join('');
+    const subjectTotal = sumHours(groups.flatMap(group=>group.columns.filter(col=>!col.grade||col.grade===grade).map(col=>hoursNumber(values[col.key]))));
+    const expTotal = sumHours(experience.map(key=>hoursNumber(values[key])));
+    experienceTotal += expTotal;
+    const expCells = experience.map(key=>'<td class="hours-entry">'+hourInput(values[key],grade+'학년 '+term+'학기 '+key,
+      'data-hours="'+key+'" data-year="'+year+'" data-grade="'+grade+'" data-term="'+term+'"')+'</td>').join('');
+    return '<tr><th scope="row">'+grade+'학년 ('+year+')</th><th>'+term+'학기</th>'+cells+
+      '<td class="hours-total">'+subjectTotal+'</td>'+expCells+'<td class="hours-total">'+expTotal+'</td><td class="hours-total">'+(subjectTotal+expTotal)+'</td></tr>';
+  })).join('');
+  function totalsRow(label, subjectValues, exp, difference = false) {
+    const display = value => difference && value > 0 ? '+'+value.toLocaleString('ko-KR') : value.toLocaleString('ko-KR');
+    const subjectsTotal = sumHours(subjectValues);
+    return '<tr class="hours-total"><th colspan="2" scope="row">'+label+'</th>'+
+      groups.map((group,i)=>'<td colspan="'+group.columns.length+'">'+display(subjectValues[i])+'</td>').join('')+
+      '<td>'+display(subjectsTotal)+'</td><td colspan="4">'+display(exp)+'</td><td>'+display(subjectsTotal+exp)+'</td></tr>';
+  }
+  $('#hoursTable').innerHTML = '<thead><tr><th colspan="2" rowspan="2">구분</th>'+
+    groups.map(group=>'<th colspan="'+group.columns.length+'">'+esc(group.label)+'</th>').join('')+
+    '<th rowspan="2">교과 계</th><th colspan="4">창의적 체험활동</th><th rowspan="2">총계</th></tr><tr>'+
+    groups.flatMap(group=>group.columns).map(col=>'<th>'+esc(col.label)+'</th>').join('')+
+    experience.map(label=>'<th>'+label+'</th>').join('')+'<th>창체 계</th></tr></thead><tbody>'+termRows+
+    totalsRow('편성시수',totals,experienceTotal)+totalsRow('기준시수',baseline.slice(0,7),baseline[7])+
+    totalsRow('증감시수',totals.map((n,i)=>n-baseline[i]),experienceTotal-baseline[7],true)+'</tbody>';
+}
+$('#cohortGrade').onchange = renderHours;
+$('#baselineTable').onchange = ({target}) => {
+  const {reference,band} = target.dataset;
+  if (reference === undefined || !target.validity.valid) return renderHours();
+  const label = [...subjectGroups.map(group=>group[0]),'창의적 체험활동'][reference];
+  checkpoint();
+  const yearly = (db.references ??= {})[state.year] ??= {};
+  (yearly[band] ??= {})[label] = Number(target.value);
+  save(false);
+};
+$('#activitiesTable').onchange = ({target}) => {
+  const {activity: field, grade} = target.dataset;
+  if (!field) return;
+  checkpoint();
+  (db.activities ??= {})[gradeKey(state.year,grade)] = {...activity(state.year,grade), [field]:target.value.trim()};
+  save();
+};
+$('#hoursTable').onchange = ({target}) => {
+  const {hours,year,grade,term} = target.dataset;
+  if (!hours || !target.validity.valid) return renderHours();
+  checkpoint();
+  const gradeHours = (db.allocations ??= {})[gradeKey(year,grade)] ??= {};
+  (gradeHours[term] ??= {})[hours] = Number(target.value);
+  if (+year !== state.year && db.years[year]) db.years[year].revision++;
+  save(+year === state.year);
+};
+
+function draftRows(grade) {
+  const dates = summary(String(grade)).open;
+  const results = [], counts = new Map();
+  function add(date, subject) {
+    const lesson = (counts.get(subject) ?? 0) + 1;
+    counts.set(subject,lesson);
+    results.push({date,subject,lesson,unit:''});
+  }
+  const hasAllocation = db.allocations?.[gradeKey(state.year,grade)];
+  if (!hasAllocation) {
+    for (const day of dates) for (const row of state.hours[grade] ?? [])
+      for (let i=0;i<row.week[parse(day).getDay()];i++) add(day,row.name);
+    return results;
+  }
+  const entry = activity(state.year,grade);
+  const subjects = [...subjectGroups.flatMap(group=>subjectNames(group,grade)), ...experience];
+  if (entry.group) subjects.push('자율시간');
+  for (const term of [1,2]) {
+    const termDates = dates.filter(day=>term===1 ? day<state.semester : day>=state.semester);
+    const values = allocation(state.year,grade,term);
+    if (!termDates.length && subjects.some(subject=>hoursNumber(values[subject]))) return null;
+    termDates.forEach((day,index) => {
+      for (const subject of subjects) {
+        const total = hoursNumber(values[subject]);
+        const lessons = Math.floor((index+1)*total/termDates.length)-Math.floor(index*total/termDates.length);
+        for (let i=0;i<lessons;i++) add(day,subject==='자율시간' ? entry.name || '학교자율시간' : subject);
+      }
+    });
+  }
+  return results;
+}
+$('#generate').onclick = () => {
+  const grade = $('#planGrade').value;
+  const out = draftRows(Number(grade));
+  if (!out) return toast('수업일이 없는 학기가 있습니다. 학사일정을 확인하세요.');
+  if (!out.length) return toast('시수 배정에서 학년·학기별 시수를 먼저 입력하세요.');
+  if (state.plans[grade]?.rows.some(row=>row.unit) && !confirm('기존 단원·활동 입력을 포함한 초안을 교체합니다. 백업 후 진행하세요.')) return;
+  checkpoint();
+  state.plans[grade] = {revision:state.revision,holidayVersion:HOLIDAY_VERSION,rows:out};
+  save(false);
+  toast(out.length+'차시의 초안을 생성했습니다.');
+};
+function renderPlan(){let p=state.plans[$('#planGrade').value];$('#planStatus').textContent=p?(p.revision===state.revision&&p.holidayVersion===HOLIDAY_VERSION?'현재 일정 기준':'⚠ 일정·시수 배정 변경됨: 초안 재검토 필요'):'';$('#planTable').innerHTML='<tr><th>날짜</th><th>교과</th><th>차시</th><th>단원 / 활동</th></tr>'+(p?p.rows.map((r,i)=>`<tr><td><input type="date" data-index="${i}" data-field="date" value="${esc(r.date)}" style="width:145px"></td><td>${esc(r.subject)}</td><td>${r.lesson}</td><td><input data-index="${i}" data-field="unit" value="${esc(r.unit)}" placeholder="단원·활동 입력" style="width:100%;min-width:220px"></td></tr>`).join(''):'<tr><td colspan="4">요일별 시수를 입력한 뒤 초안을 생성하세요.</td></tr>')}
 $('#planGrade').onchange=renderPlan;$('#planTable').onchange=e=>{let el=e.target,g=$('#planGrade').value;if(el.dataset.index===undefined)return;if(el.dataset.field==='date'){let [a,b]=bounds();if(el.value<a||el.value>b||!teaching(el.value,g)){toast('해당 학년의 수업일로 배정하세요.');return renderPlan()}}checkpoint();state.plans[g].rows[+el.dataset.index][el.dataset.field]=el.value;save(false)};
 $('#csv').onclick=()=>{let g=$('#planGrade').value,p=state.plans[g];if(!p)return toast('초안을 먼저 생성하세요.');let q=s=>'"'+String(s).replace(/"/g,'""')+'"';download(`${state.year}-${g}학년-연간편성.csv`,'\uFEFF'+[['날짜','교과','차시','단원/활동'],...p.rows.map(r=>[r.date,r.subject,r.lesson,r.unit])].map(r=>r.map(q).join(',')).join('\r\n'),'text/csv;charset=utf-8')};
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x===b));['calendar','hours','plan'].forEach(id=>$('#'+id).classList.toggle('hidden',id!==b.dataset.tab))});render();
