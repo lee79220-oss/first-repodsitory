@@ -107,7 +107,7 @@ async function writeSchedule(events, message) {
     toast(message);
     return true;
   } catch (error) {
-    if (error.message === '401') token = '';
+    if (error.message === '401') { token = ''; curriculumReady = false; curriculumStatus(''); }
     toast(error.message === '409' ? '다른 편집자의 변경을 불러왔습니다. 확인 후 다시 편집하세요.' :
       '공유 일정 저장에 실패했습니다. 연결과 편집 권한을 확인하세요.');
     return false;
@@ -120,8 +120,103 @@ async function writeSchedule(events, message) {
   }
 }
 
+const curriculumPath = '/rest/v1/planner_curriculum';
+let curriculumRevision = null, curriculumReady = false, curriculumBusy = false;
+function curriculumPayload() {
+  return {
+    references: db.references ?? {},
+    activities: db.activities ?? {},
+    allocations: db.allocations ?? {},
+    years: Object.fromEntries(Object.entries(db.years)
+      .filter(([,year]) => Object.keys(year.plans).length || Object.keys(year.hours).length)
+      .map(([key,year]) => [key,{plans:year.plans,hours:year.hours}]))
+  };
+}
+function canonicalCurriculum(value) {
+  if (Array.isArray(value)) return value.map(canonicalCurriculum);
+  if (value && typeof value === 'object') return Object.fromEntries(
+    Object.keys(value).sort().map(key => [key,canonicalCurriculum(value[key])])
+  );
+  return value;
+}
+function hasCurriculum(payload) {
+  return Object.values(payload).some(value => Object.keys(value).length);
+}
+function curriculumStatus(message) {
+  $('#curriculumSync').hidden = !token;
+  $('#curriculumSave').disabled = !curriculumReady || curriculumBusy;
+  $('#curriculumLoad').disabled = curriculumBusy;
+  $('#curriculumSyncStatus').textContent = message;
+}
+function applyCurriculum(payload) {
+  checkpoint();
+  for (const key of ['references','activities','allocations']) db[key] = payload[key] ?? {};
+  for (const key of new Set([...Object.keys(db.years), ...Object.keys(payload.years ?? {})])) {
+    const year = db.years[key] ??= defaults(Number(key));
+    year.hours = payload.years?.[key]?.hours ?? {};
+    year.plans = payload.years?.[key]?.plans ?? {};
+  }
+  save(false);
+}
+async function loadCurriculum({initial = false} = {}) {
+  if (!token || curriculumBusy) return;
+  const auth = token;
+  curriculumBusy = true;
+  curriculumStatus('서버 자료 확인 중');
+  let status = '서버 자료를 불러오지 못했습니다.';
+  try {
+    const [row] = await request(curriculumPath+'?id=eq.1&select=revision,payload',{auth});
+    if (auth !== token) return;
+    const local = curriculumPayload();
+    if (row && hasCurriculum(local) && JSON.stringify(canonicalCurriculum(row.payload)) !== JSON.stringify(canonicalCurriculum(local))) {
+      if (initial || !confirm('이 브라우저의 편성 자료를 서버 자료로 바꿀까요? 필요한 자료는 먼저 백업 저장하세요.')) {
+        status = '이 브라우저와 서버의 자료가 다릅니다. 서버 불러오기를 선택하세요.';
+        return;
+      }
+    }
+    if (row) applyCurriculum(row.payload);
+    curriculumRevision = row?.revision ?? null;
+    curriculumReady = true;
+    status = row ? '서버 자료를 불러왔습니다.' : '서버 자료가 없습니다. 편성 자료를 저장할 수 있습니다.';
+  } catch {
+    curriculumReady = false;
+  } finally {
+    curriculumBusy = false;
+    if (auth === token) curriculumStatus(status);
+  }
+}
+$('#curriculumLoad').onclick = () => loadCurriculum();
+$('#curriculumSave').onclick = async () => {
+  if (!token || !curriculumReady || curriculumBusy) return;
+  const auth = token, payload = curriculumPayload();
+  if (!hasCurriculum(payload)) return curriculumStatus('저장할 편성 자료가 없습니다.');
+  curriculumBusy = true;
+  curriculumStatus('편성 자료 서버 저장 중');
+  let status = '서버 저장에 실패했습니다. 입력 자료는 이 브라우저에 있습니다.';
+  try {
+    const revision = curriculumRevision === null ? 1 : curriculumRevision + 1;
+    const [row] = curriculumRevision === null
+      ? await request(curriculumPath,{method:'POST',body:{id:1,revision,payload},auth,returning:true})
+      : await request(curriculumPath+'?id=eq.1&revision=eq.'+curriculumRevision,{
+          method:'PATCH',body:{revision,payload},auth,returning:true
+        });
+    if (auth !== token) return;
+    if (!row) throw new Error('409');
+    curriculumRevision = row.revision;
+    status = '시수 배정과 연간 교육과정을 서버에 저장했습니다.';
+  } catch (error) {
+    if (error.message === '409') {
+      curriculumReady = false;
+      status = '다른 기기에서 서버 자료를 변경했습니다. 이 브라우저 자료를 백업한 뒤 서버에서 불러오세요.';
+    }
+  } finally {
+    curriculumBusy = false;
+    if (auth === token) curriculumStatus(status);
+  }
+};
+
 $('#cloudLogin').onclick = () => {
-  if (token) { token = ''; render(); return; }
+  if (token) { token = ''; curriculumReady = false; curriculumStatus(''); render(); return; }
   $('#cloudForm').reset();
   $('#cloudDialog').showModal();
 };
@@ -140,8 +235,9 @@ $('#cloudForm').onsubmit = async event => {
       return;
     }
     token = session.access_token;
+    curriculumReady = false;
     $('#cloudDialog').close();
-    await readSchedule();
+    await Promise.all([readSchedule(),loadCurriculum({initial:true})]);
   } catch {
     $('#cloudError').textContent = '로그인하지 못했습니다. 이메일과 비밀번호를 확인하세요.';
   } finally {
