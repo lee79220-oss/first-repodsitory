@@ -350,9 +350,67 @@ for(let y=2025;y<=2035;y++)$('#year').add(new Option(y+'학년도',y));$('#year'
 $('#year').onchange=()=>{checkpoint();db.current=+$('#year').value;state=db.years[db.current]||defaults(db.current);month=state.year*12+2;save(false);readSchedule()};$('#school').onchange=()=>{if(!token){$('#school').value=state.school;return;}checkpoint();state.school=$('#school').value;save(false)};$('#semester').onchange=()=>{if(!token){$('#semester').value=state.semester;return;}let v=$('#semester').value,[a,b]=bounds();if(v<a||v>b){$('#semester').value=state.semester;return toast('학년도 안의 날짜를 선택하세요.')}checkpoint();state.semester=v;save()};
 $('#undo').onclick=()=>{if(!token)return;if(!history.length)return toast('취소할 변경이 없습니다.');db=JSON.parse(history.pop());state=db.years[db.current];$('#year').value=state.year;month=Math.min(Math.max(month,state.year*12+2),state.year*12+13);save(false);readSchedule();toast('이전 상태로 복구했습니다.')};
 function download(name,text,type){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
-$('#backup').onclick=()=>download('교육과정-백업-'+date(new Date())+'.json',JSON.stringify(db,null,2),'application/json');$('#restore').onclick=()=>$('#file').click();
+$('#backup').onclick = async () => {
+  if (!token) return toast('전체 자료를 백업하려면 편집자로 로그인하세요.');
+  if (busy || curriculumBusy) return toast('서버 저장이 끝난 뒤 백업하세요.');
+  const auth = token;
+  const button = $('#backup');
+  button.disabled = true;
+  try {
+    const editors = await request('/rest/v1/planner_editors?select=user_id',{auth});
+    if (!editors.length) throw Error('editor');
+    const [schedules, curriculum] = await Promise.all([
+      request('/rest/v1/planner_schedules?select=school_year,events&order=school_year.asc'),
+      request(curriculumPath+'?id=eq.1&select=revision,payload',{auth})
+    ]);
+    if (auth !== token) return;
+    const archive = {
+      format:'curriculum-planner-full', version:1, exportedAt:new Date().toISOString(),
+      browser:db, server:{schedules,curriculum:curriculum[0] ?? null}
+    };
+    download('교육과정-전체백업-'+date(new Date())+'.json',JSON.stringify(archive,null,2),'application/json');
+    toast('전체 학사일정과 편성 자료를 백업했습니다.');
+  } catch {
+    toast('전체 백업에 실패했습니다. 로그인 및 서버 연결을 확인해 주세요.');
+  } finally {
+    button.disabled = false;
+  }
+};$('#restore').onclick=()=>$('#file').click();
 function validateDb(x){if(!x||!x.years||!x.years[x.current])throw Error();for(let [y,s]of Object.entries(x.years)){if(!Number.isInteger(+y)||+y<2025||+y>2035||s.year!==+y||!Array.isArray(s.events)||typeof s.school!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(s.semester)||!s.hours||!s.plans)throw Error();let a=y+'-03-01',b=date(new Date(+y+1,2,0,12));if(s.semester<a||s.semester>b)throw Error();for(let e of s.events){if(typeof e.id!=='string'||typeof e.name!=='string'||!['event','trip','off','break','holiday','school'].includes(e.type)||!validEventGrade(e.grade)||![e.start,e.end].every(v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&date(parse(v))===v)||e.start<a||e.end>b||e.start>e.end)throw Error()}for(let rows of Object.values(s.hours)){if(!Array.isArray(rows)||rows.some(r=>typeof r.name!=='string'||!Number.isFinite(r.target)||r.target<0||!Array.isArray(r.week)||r.week.length!==7||r.week.some(v=>!Number.isInteger(v)||v<0||v>10)))throw Error()}for(let p of Object.values(s.plans)){if(!Array.isArray(p.rows)||p.rows.some(r=>typeof r.date!=='string'||typeof r.subject!=='string'||typeof r.unit!=='string'||typeof r.lesson!=='number'))throw Error()}}return x}
-$('#file').onchange=async()=>{try{let x=validateDb(JSON.parse(await $('#file').files[0].text()));checkpoint();db=x;state=db.years[db.current];$('#year').value=state.year;month=state.year*12+2;save(false);readSchedule();toast('백업을 불러왔습니다.')}catch{toast('올바른 교육과정 백업 파일이 아닙니다.')}$('#file').value=''};
+function unpackBackup(archive) {
+  if (archive?.format !== 'curriculum-planner-full') return validateDb(archive);
+  if (archive.version !== 1 || !Array.isArray(archive.server?.schedules)) throw Error('backup format');
+  const restored = validateDb(archive.browser);
+  for (const row of archive.server.schedules) {
+    if (!Number.isInteger(row.school_year) || row.school_year < 2025 || row.school_year > 2035 || !Array.isArray(row.events)) throw Error('backup schedule');
+    const year = restored.years[row.school_year] ??= defaults(row.school_year);
+    // Keep the actual server schedule and locally saved events available for explicit import.
+    const saved = new Map(year.events.map(event => [event.id,event]));
+    for (const event of row.events) saved.set(event.id,event);
+    year.events = [...saved.values()];
+  }
+  const cloud = archive.server.curriculum?.payload;
+  if (cloud) {
+    const local = {
+      references:restored.references ?? {},activities:restored.activities ?? {},allocations:restored.allocations ?? {},
+      years:Object.fromEntries(Object.entries(restored.years)
+        .filter(([,year])=>Object.keys(year.plans).length||Object.keys(year.hours).length)
+        .map(([key,year])=>[key,{plans:year.plans,hours:year.hours}]))
+    };
+    const same = JSON.stringify(canonicalCurriculum(local)) === JSON.stringify(canonicalCurriculum(cloud));
+    if (same || !hasCurriculum(local) || confirm('백업에 서버 편성 자료와 브라우저 자료가 들어 있습니다. 서버 저장본을 불러올까요? 취소하면 브라우저 저장본을 불러옵니다.')) {
+      for (const key of ['references','activities','allocations']) restored[key]=cloud[key]??{};
+      for (const key of new Set([...Object.keys(restored.years),...Object.keys(cloud.years??{})])) {
+        if (!/^20(2[5-9]|3[0-5])$/.test(key)) throw Error('backup year');
+        const year=restored.years[key]??=defaults(Number(key));
+        year.hours=cloud.years?.[key]?.hours??{};
+        year.plans=cloud.years?.[key]?.plans??{};
+      }
+    }
+  }
+  return validateDb(restored);
+}
+$('#file').onchange=async()=>{try{let x=unpackBackup(JSON.parse(await $('#file').files[0].text()));checkpoint();db=x;state=db.years[db.current];$('#year').value=state.year;month=state.year*12+2;save(false);readSchedule();toast('백업을 브라우저에 불러왔습니다. 서버에 반영하려면 일정 추가 또는 편성 자료 서버 저장을 사용하세요.')}catch{toast('올바른 교육과정 백업 파일이 아닙니다.')}$('#file').value=''};
 const subjectGroups = [
   ['국어', ['국어'], 408, 408],
   ['사회/도덕', ['사회','도덕'], 272, 272],
